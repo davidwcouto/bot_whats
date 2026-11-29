@@ -66,7 +66,7 @@ const TEMPO_ATENDIMENTO_MINUTOS = 5;
  */
 async function liberarConversasInativas() {
     try {
-        const [resultado] = await db.execute(`
+        await db.execute(`
             UPDATE conversas_atendimento
             SET atendente_id = NULL
             WHERE loja = 'sapucaia'
@@ -77,12 +77,6 @@ async function liberarConversasInativas() {
                       INTERVAL 5 MINUTE
                   )
         `);
-
-        if (resultado.affectedRows > 0) {
-            console.log(
-                `Atendimentos liberados: ${resultado.affectedRows}`
-            );
-        }
     } catch (erro) {
         console.error(
             'Erro ao liberar atendimentos:',
@@ -93,6 +87,49 @@ async function liberarConversasInativas() {
 
 // Verifica conversas inativas a cada 15 segundos.
 setInterval(liberarConversasInativas, 15000);
+
+function autenticarPainelAtendimentos(req, res, next) {
+    const senha = process.env.SENHA_CONTROLE_ATENDIMENTOS;
+
+    if (!senha) {
+        return res.status(503).send(
+            'Senha do painel não configurada.'
+        );
+    }
+
+    const autorizacao = req.get('Authorization') || '';
+
+    const credencialEsperada = 'Basic ' + Buffer.from(
+        `admin:${senha}`
+    ).toString('base64');
+
+    if (autorizacao !== credencialEsperada) {
+        res.set(
+            'WWW-Authenticate',
+            'Basic realm="Controle de Atendimentos"'
+        );
+
+        return res.status(401).send('Acesso não autorizado.');
+    }
+
+    next();
+}
+
+app.get(
+    '/controle-atendimentos',
+    autenticarPainelAtendimentos,
+    (req, res) => {
+
+        res.set('Cache-Control', 'no-store');
+
+        return res.send(`
+            <h1>Controle de Atendimentos</h1>
+            <p>Coutech Cell - Sapucaia</p>
+            <p>Painel em desenvolvimento.</p>
+        `);
+
+    }
+);
 
 // Autenticação provisória da API.
 // O token deve ser configurado no Railway.
