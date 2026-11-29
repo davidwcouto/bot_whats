@@ -227,15 +227,311 @@ const storage = multer.diskStorage({
 app.get(
     '/controle-atendimentos',
     autenticarPainelAtendimentos,
-    (req, res) => {
+    async (req, res) => {
 
-        res.set('Cache-Control', 'no-store');
+res.set('Cache-Control', 'no-store');
 
-        return res.send(`
-            <h1>Controle de Atendimentos</h1>
-            <p>Coutech Cell - Sapucaia</p>
-            <p>Painel em desenvolvimento.</p>
-        `);
+try {
+
+const [atendimentos] = await db.execute(`
+    SELECT
+        id,
+        cliente,
+        aberto_por,
+        respondido_por,
+        DATE_FORMAT(
+            CONVERT_TZ(aberto_em, '+00:00', '-03:00'),
+            '%H:%i:%s'
+        ) AS horario_abertura,
+        DATE_FORMAT(
+            CONVERT_TZ(respondido_em, '+00:00', '-03:00'),
+            '%H:%i:%s'
+        ) AS horario_resposta,
+        TIMESTAMPDIFF(
+            SECOND,
+            aberto_em,
+            COALESCE(respondido_em, UTC_TIMESTAMP(3))
+        ) AS espera_segundos,
+        CASE
+            WHEN respondido_em IS NULL THEN 'PENDENTE'
+            ELSE 'RESPONDIDO'
+        END AS status
+    FROM aberturas_conversas_whatsapp
+    WHERE aberto_em >= TIMESTAMP(
+        DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-03:00')),
+        '03:00:00'
+    )
+    AND aberto_em < DATE_ADD(
+        TIMESTAMP(
+            DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-03:00')),
+            '03:00:00'
+        ),
+        INTERVAL 1 DAY
+    )
+    ORDER BY aberto_em DESC
+`);
+
+const totalAberturas = atendimentos.length;
+
+const respondidos = atendimentos.filter(
+    atendimento => atendimento.status === 'RESPONDIDO'
+);
+
+const totalRespondidos = respondidos.length;
+
+const totalPendentes = totalAberturas - totalRespondidos;
+
+const tempoMedioResposta = totalRespondidos > 0
+    ? Math.round(
+        respondidos.reduce(
+            (total, atendimento) =>
+                total + Number(atendimento.espera_segundos || 0),
+            0
+        ) / totalRespondidos
+    )
+    : 0;
+	
+	function formatarTempo(segundos) {
+    const total = Math.max(0, Math.floor(Number(segundos) || 0));
+
+    const horas = Math.floor(total / 3600);
+    const minutos = Math.floor((total % 3600) / 60);
+    const restante = total % 60;
+
+    if (horas > 0) {
+        return `${horas}h ${minutos}min ${restante}s`;
+    }
+
+    if (minutos > 0) {
+        return `${minutos}min ${restante}s`;
+    }
+
+    return `${restante}s`;
+}
+
+let linhasAtendimentos = '';
+
+for (const atendimento of atendimentos) {
+
+    const pendente = atendimento.status === 'PENDENTE';
+
+    linhasAtendimentos += `
+        <tr class="${pendente ? 'pendente' : 'respondido'}">
+            <td>${escaparHtml(atendimento.cliente)}</td>
+            <td>${escaparHtml(atendimento.aberto_por)}</td>
+            <td>${atendimento.horario_abertura}</td>
+            <td>${escaparHtml(atendimento.respondido_por || '—')}</td>
+            <td>${atendimento.horario_resposta || '—'}</td>
+            <td>${formatarTempo(atendimento.espera_segundos)}</td>
+            <td>${pendente ? 'Pendente' : 'Respondido'}</td>
+        </tr>
+    `;
+}
+
+if (atendimentos.length === 0) {
+    linhasAtendimentos = `
+        <tr>
+            <td colspan="7">
+                Nenhum atendimento encontrado.
+            </td>
+        </tr>
+    `;
+}
+
+return res.send(`
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Controle de Atendimentos</title>
+		<style>
+    * {
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: Arial, sans-serif;
+        background: #f4f4f5;
+        color: #27272a;
+        margin: 0;
+        padding: 24px;
+    }
+
+    h1 {
+        margin: 0;
+        font-size: 26px;
+    }
+
+    h2 {
+        font-size: 20px;
+        margin-top: 30px;
+    }
+
+    p {
+        color: #71717a;
+        margin-top: 8px;
+    }
+
+    .indicadores {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+        margin-top: 24px;
+    }
+
+    .indicador {
+        background: #ffffff;
+        border: 1px solid #e4e4e7;
+        border-radius: 10px;
+        padding: 20px;
+    }
+
+    .indicador span {
+        display: block;
+        font-size: 14px;
+        color: #71717a;
+    }
+
+    .indicador strong {
+        display: block;
+        font-size: 30px;
+        margin-top: 12px;
+    }
+
+    .indicador:nth-child(2) strong {
+        color: #15803d;
+    }
+
+    .indicador:nth-child(3) strong {
+        color: #dc2626;
+    }
+
+    .tabela-container {
+        background: #ffffff;
+        border: 1px solid #e4e4e7;
+        border-radius: 10px;
+        overflow-x: auto;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+    }
+
+    th {
+        background: #27272a;
+        color: #ffffff;
+        padding: 14px;
+        text-align: left;
+        white-space: nowrap;
+    }
+
+    td {
+        padding: 12px 14px;
+        border-bottom: 1px solid #e4e4e7;
+        white-space: nowrap;
+    }
+
+    tr.pendente {
+        background: #fef2f2;
+        color: #b91c1c;
+    }
+
+    tr.respondido td:last-child {
+        color: #15803d;
+        font-weight: bold;
+    }
+
+    tr.pendente td:last-child {
+        font-weight: bold;
+    }
+
+    @media (max-width: 900px) {
+        .indicadores {
+            grid-template-columns: repeat(2, 1fr);
+        }
+    }
+
+    @media (max-width: 500px) {
+        body {
+            padding: 12px;
+        }
+
+        .indicadores {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+    </head>
+    <body>
+
+        <h1>Controle de Atendimentos</h1>
+        <p>Coutech Cell - Sapucaia</p>
+
+        <div class="indicadores">
+
+            <div class="indicador">
+                <span>Total de aberturas</span>
+                <strong>${totalAberturas}</strong>
+            </div>
+
+            <div class="indicador">
+                <span>Respondidos</span>
+                <strong>${totalRespondidos}</strong>
+            </div>
+
+            <div class="indicador">
+                <span>Pendentes</span>
+                <strong>${totalPendentes}</strong>
+            </div>
+
+            <div class="indicador">
+                <span>Tempo médio de resposta</span>
+                <strong>${totalRespondidos > 0
+                    ? formatarTempo(tempoMedioResposta)
+                    : '—'}</strong>
+            </div>
+
+        </div>
+
+        <h2>Histórico de atendimentos</h2>
+
+        <div class="tabela-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Cliente</th>
+                        <th>Aberto por</th>
+                        <th>Horário da abertura</th>
+                        <th>Respondido por</th>
+                        <th>Horário da resposta</th>
+                        <th>Tempo de espera</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    ${linhasAtendimentos}
+                </tbody>
+            </table>
+        </div>
+
+    </body>
+    </html>
+`);
+
+    } catch (erro) {
+        console.error(
+            'Erro no painel de atendimentos:',
+            erro.message
+        );
+
+        return res.status(500).send(
+            'Erro ao carregar o painel de atendimentos.'
+        );
+    }
 
     }
 );
