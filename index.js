@@ -242,6 +242,10 @@ try {
 
 const dataInformada = String(req.query.data || '');
 
+const funcionarioSelecionado = String(
+    req.query.funcionario || ''
+).trim();
+
 let dataSelecionada = dataHoje;
 
 if (/^\d{4}-\d{2}-\d{2}$/.test(dataInformada)) {
@@ -257,6 +261,22 @@ if (/^\d{4}-\d{2}-\d{2}$/.test(dataInformada)) {
         dataSelecionada = dataInformada;
     }
 }
+
+const [funcionarios] = await db.execute(`
+    SELECT aberto_por AS nome
+    FROM aberturas_conversas_whatsapp
+    WHERE aberto_por IS NOT NULL
+      AND aberto_por <> ''
+
+    UNION
+
+    SELECT respondido_por AS nome
+    FROM aberturas_conversas_whatsapp
+    WHERE respondido_por IS NOT NULL
+      AND respondido_por <> ''
+
+    ORDER BY nome ASC
+`);
 
 const [atendimentos] = await db.execute(`
     SELECT
@@ -287,8 +307,19 @@ AND aberto_em < DATE_ADD(
     TIMESTAMP(?, '03:00:00'),
     INTERVAL 1 DAY
 )
+AND (
+    ? = ''
+    OR aberto_por = ?
+    OR respondido_por = ?
+)
 ORDER BY aberto_em DESC
-`, [dataSelecionada, dataSelecionada]);
+`, [
+    dataSelecionada,
+    dataSelecionada,
+    funcionarioSelecionado,
+    funcionarioSelecionado,
+    funcionarioSelecionado
+]);
 
 const totalAberturas = atendimentos.length;
 
@@ -326,6 +357,24 @@ const tempoMedioResposta = totalRespondidos > 0
     }
 
     return `${restante}s`;
+}
+
+let opcoesFuncionarios = '<option value="">Todos os funcionários</option>';
+
+for (const funcionario of funcionarios) {
+
+    const nome = escaparHtml(funcionario.nome);
+
+    const selecionado =
+        funcionario.nome === funcionarioSelecionado
+            ? 'selected'
+            : '';
+
+    opcoesFuncionarios += `
+        <option value="${nome}" ${selecionado}>
+            ${nome}
+        </option>
+    `;
 }
 
 let linhasAtendimentos = '';
@@ -412,7 +461,8 @@ return res.send(`
     color: #52525b;
 }
 
-.campo-filtro input {
+.campo-filtro input,
+.campo-filtro select {
     height: 40px;
     padding: 0 12px;
     border: 1px solid #d4d4d8;
@@ -567,7 +617,15 @@ return res.send(`
         >
     </div>
 
-    <button type="submit">Consultar data</button>
+<div class="campo-filtro">
+    <label for="funcionario">Funcionário</label>
+
+    <select id="funcionario" name="funcionario">
+        ${opcoesFuncionarios}
+    </select>
+</div>
+
+<button type="submit">Consultar</button>
 
     <a href="/controle-atendimentos" class="botao-hoje">
         Hoje
