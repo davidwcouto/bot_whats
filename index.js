@@ -115,21 +115,6 @@ function autenticarPainelAtendimentos(req, res, next) {
     next();
 }
 
-app.get(
-    '/controle-atendimentos',
-    autenticarPainelAtendimentos,
-    (req, res) => {
-
-        res.set('Cache-Control', 'no-store');
-
-        return res.send(`
-            <h1>Controle de Atendimentos</h1>
-            <p>Coutech Cell - Sapucaia</p>
-            <p>Painel em desenvolvimento.</p>
-        `);
-
-    }
-);
 
 // Autenticação provisória da API.
 // O token deve ser configurado no Railway.
@@ -238,6 +223,22 @@ const storage = multer.diskStorage({
         cb(null, Date.now() + path.extname(file.originalname));
     }
 });
+
+app.get(
+    '/controle-atendimentos',
+    autenticarPainelAtendimentos,
+    (req, res) => {
+
+        res.set('Cache-Control', 'no-store');
+
+        return res.send(`
+            <h1>Controle de Atendimentos</h1>
+            <p>Coutech Cell - Sapucaia</p>
+            <p>Painel em desenvolvimento.</p>
+        `);
+
+    }
+);
 
 // ======================================================
 // REGISTRAR ABERTURA DE CONVERSA NÃO LIDA
