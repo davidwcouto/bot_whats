@@ -232,6 +232,31 @@ app.get(
 res.set('Cache-Control', 'no-store');
 
 try {
+	
+	const dataHoje = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+}).format(new Date());
+
+const dataInformada = String(req.query.data || '');
+
+let dataSelecionada = dataHoje;
+
+if (/^\d{4}-\d{2}-\d{2}$/.test(dataInformada)) {
+
+    const dataTeste = new Date(
+        `${dataInformada}T00:00:00Z`
+    );
+
+    if (
+        !Number.isNaN(dataTeste.getTime()) &&
+        dataTeste.toISOString().slice(0, 10) === dataInformada
+    ) {
+        dataSelecionada = dataInformada;
+    }
+}
 
 const [atendimentos] = await db.execute(`
     SELECT
@@ -257,19 +282,13 @@ const [atendimentos] = await db.execute(`
             ELSE 'RESPONDIDO'
         END AS status
     FROM aberturas_conversas_whatsapp
-    WHERE aberto_em >= TIMESTAMP(
-        DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-03:00')),
-        '03:00:00'
-    )
-    AND aberto_em < DATE_ADD(
-        TIMESTAMP(
-            DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-03:00')),
-            '03:00:00'
-        ),
-        INTERVAL 1 DAY
-    )
-    ORDER BY aberto_em DESC
-`);
+WHERE aberto_em >= TIMESTAMP(?, '03:00:00')
+AND aberto_em < DATE_ADD(
+    TIMESTAMP(?, '03:00:00'),
+    INTERVAL 1 DAY
+)
+ORDER BY aberto_em DESC
+`, [dataSelecionada, dataSelecionada]);
 
 const totalAberturas = atendimentos.length;
 
@@ -372,6 +391,70 @@ return res.send(`
         color: #71717a;
         margin-top: 8px;
     }
+	
+	.filtros {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 24px;
+}
+
+.campo-filtro {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.campo-filtro label {
+    font-size: 13px;
+    font-weight: bold;
+    color: #52525b;
+}
+
+.campo-filtro input {
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid #d4d4d8;
+    border-radius: 6px;
+    background: #ffffff;
+    font-family: inherit;
+    font-size: 14px;
+}
+
+.filtros button,
+.botao-hoje {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.filtros button {
+    background: #27272a;
+    color: #ffffff;
+    border: 1px solid #27272a;
+}
+
+.filtros button:hover {
+    background: #3f3f46;
+}
+
+.botao-hoje {
+    background: #ffffff;
+    color: #27272a;
+    border: 1px solid #d4d4d8;
+}
+
+.botao-hoje:hover {
+    background: #e4e4e7;
+}
 
     .indicadores {
         display: grid;
@@ -468,9 +551,31 @@ return res.send(`
     <body>
 
         <h1>Controle de Atendimentos</h1>
-        <p>Coutech Cell - Sapucaia</p>
+<p>Coutech Cell - Sapucaia</p>
 
-        <div class="indicadores">
+<form method="GET" action="/controle-atendimentos" class="filtros">
+
+    <div class="campo-filtro">
+        <label for="data">Data dos atendimentos</label>
+
+        <input
+            type="date"
+            id="data"
+            name="data"
+            value="${dataSelecionada}"
+            required
+        >
+    </div>
+
+    <button type="submit">Consultar data</button>
+
+    <a href="/controle-atendimentos" class="botao-hoje">
+        Hoje
+    </a>
+
+</form>
+
+<div class="indicadores">
 
             <div class="indicador">
                 <span>Total de aberturas</span>
