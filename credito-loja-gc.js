@@ -59,7 +59,7 @@ function createController(d) {
 					venda_referencia VARCHAR(40) NOT NULL,
 					criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
-					PRIMARY KEY (loja_id, cliente_local),
+					PRIMARY KEY (loja_id, cliente_local, cliente_gc),
 
 					UNIQUE KEY cliente_gc_unico (
 						loja_id,
@@ -87,17 +87,22 @@ function createController(d) {
         await schema();
 
 		const [vinculos] = await db.execute(`
-			SELECT cliente_gc
+			SELECT cliente_gc, nome_gc
 			FROM conta_gc_clientes
 			WHERE loja_id = ?
 			  AND cliente_local = ?
+			ORDER BY cliente_gc
 		`, [cfg.LOJA_ID, local]);
 
-		cfg.client = String(vinculos[0]?.cliente_gc || '');
+		cfg.clients = vinculos.map(vinculo => ({
+			id: String(vinculo.cliente_gc),
+			name: String(vinculo.nome_gc || '')
+		}));
 
 		assert(
-			/^\d+$/.test(cfg.client),
-			'Cliente sem vínculo. Volte ao extrato e clique em Registrar pagamento para vinculá-lo.'
+			cfg.clients.length > 0 &&
+			cfg.clients.every(cliente => /^\d+$/.test(cliente.id)),
+			'Cliente sem vínculo. Volte ao extrato e vincule seus cadastros do GestãoClick.'
 		);
         cfg.from = e.GESTAOCLICK_CREDITO_DATA_INICIO;
         assert(/^\d{4}-\d{2}-\d{2}$/.test(cfg.from || ''), 'Configure GESTAOCLICK_CREDITO_DATA_INICIO (AAAA-MM-DD).');
@@ -112,11 +117,51 @@ function createController(d) {
         return {...rows[0], balance:Math.round(Number(s[0].saldo)*100)};
     }
     async function list(cfg) {
-        const rows = await gcListar('/recebimentos', {loja_id:cfg.LOJA_ID, cliente_id:cfg.client, data_inicio:cfg.from, data_fim:cfg.to});
-        // Nunca confiar apenas no filtro aplicado pelo serviço.
-        assert(Array.isArray(rows), 'Listagem inválida.');
-        return rows.filter(r => String(r.loja_id) === cfg.LOJA_ID && String(r.cliente_id) === cfg.client);
-    }
+		const recebimentos = new Map();
+
+		for (const cliente of cfg.clients) {
+			const rows = await gcListar('/recebimentos', {
+				loja_id: cfg.LOJA_ID,
+				cliente_id: cliente.id,
+				data_inicio: cfg.from,
+				data_fim: cfg.to
+			});
+
+			assert(
+				Array.isArray(rows),
+				'Listagem de recebimentos inválida.'
+			);
+
+			for (const r of rows) {
+				// Confere o resultado, mesmo com filtros na consulta.
+				if (
+					String(r.loja_id) !== cfg.LOJA_ID ||
+					String(r.cliente_id) !== cliente.id
+				) {
+					continue;
+				}
+
+				const id = String(r.id || '');
+
+				assert(
+					/^\d+$/.test(id),
+					'Recebimento sem identificação válida.'
+				);
+
+				const anterior = recebimentos.get(id);
+
+				assert(
+					!anterior ||
+					signature(anterior) === signature(r),
+					'O mesmo recebimento retornou dados divergentes.'
+				);
+
+				recebimentos.set(id, r);
+			}
+		}
+
+		return [...recebimentos.values()];
+	}
     async function read(id) {
         const response = await gcApiTela('GET', String(id));
         let record = response.data?.['request.data'];
@@ -125,14 +170,46 @@ function createController(d) {
         return clone(record);
     }
     function validateIdentity(m, cfg, original) {
-        assert(String(m.loja_id) === cfg.LOJA_ID && String(m.cliente_id) === cfg.client && String(m.tipo) === 'C', 'Cliente, loja ou tipo divergente.');
-        assert(String(m.conta_bancaria_id) === cfg.CONTA_BANCARIA_ID, 'Conta bancária divergente.');
-        assert(screenCents(m.juros) === 0 && screenCents(m.desconto) === 0 && screenCents(m.valor) === screenCents(m.valor_total), 'Lançamento com ajustes exige conferência manual.');
-        if (original) {
-            for (const k of ['pedido_id','categoria_id','data_emissao']) assert(String(m[k]) === String(original[k]), 'Vínculo alterado: '+k+'.');
-            assert(saleNumber(m.nome) === saleNumber(original.nome), 'Referência da venda alterada.');
-        }
-    }
+		const clienteId = String(m.cliente_id);
+
+		assert(
+			String(m.loja_id) === cfg.LOJA_ID &&
+			cfg.clients.some(cliente => cliente.id === clienteId) &&
+			String(m.tipo) === 'C',
+			'Cliente, loja ou tipo divergente.'
+		);
+
+		assert(
+			String(m.conta_bancaria_id) === cfg.CONTA_BANCARIA_ID,
+			'Conta bancária divergente.'
+		);
+
+		assert(
+			screenCents(m.juros) === 0 &&
+			screenCents(m.desconto) === 0 &&
+			screenCents(m.valor) === screenCents(m.valor_total),
+			'Lançamento com ajustes exige conferência manual.'
+		);
+
+		if (original) {
+			for (const campo of [
+				'cliente_id',
+				'pedido_id',
+				'categoria_id',
+				'data_emissao'
+			]) {
+				assert(
+					String(m[campo]) === String(original[campo]),
+					'Vínculo alterado: ' + campo + '.'
+				);
+			}
+
+			assert(
+				saleNumber(m.nome) === saleNumber(original.nome),
+				'Referência da venda alterada.'
+			);
+		}
+	}
     const publicSnapshot = r => [String(r.id),String(r.valor),String(r.valor_total),String(r.liquidado),String(r.forma_pagamento_id),String(r.conta_bancaria_id),String(r.data_vencimento)];
     async function plan(local, amount, form, note) {
         const cfg = await config(local.id);
@@ -189,6 +266,11 @@ if (form === 'Devolução de Mercadorias') {
 			const m = record.MovimentacoesFinanceira;
 
 			validateIdentity(m, cfg);
+			
+			assert(
+				String(m.cliente_id) === String(r.cliente_id),
+				'O cliente do recebimento mudou durante a consulta.'
+			);
 
 			const formaAtual = String(m.forma_pagamento_id);
 			const situacaoAtual = String(m.situacao_id);
@@ -224,12 +306,56 @@ if (form === 'Devolução de Mercadorias') {
             const total = screenCents(m.valor_total);
             assert(total === cents(r.valor_total), 'Valor mudou durante a consulta.');
             if (total <= 0) continue;
-            eligible.push({id:String(r.id), code, total, due:iso(m.data_vencimento), original:snapshot(m),
-                fingerprint:signature(snapshot(m)), backup:record,
-                before:all.filter(x=>saleNumber(x.descricao)===code).map(publicSnapshot)});
+            eligible.push({
+				id: String(r.id),
+				code,
+				total,
+				due: iso(m.data_vencimento),
+
+				clientId: String(m.cliente_id),
+
+				clientName: cfg.clients.find(
+					cliente => cliente.id === String(m.cliente_id)
+				)?.name || String(m.cliente_id),
+
+				original: snapshot(m),
+				fingerprint: signature(snapshot(m)),
+				backup: record,
+
+				before: all
+					.filter(x =>
+						String(x.cliente_id) === String(m.cliente_id) &&
+						saleNumber(x.descricao) === code
+					)
+					.map(publicSnapshot)
+			});
         }
         const steps = allocate(eligible,amount);
-        assert(new Set(steps.map(x=>x.code)).size === steps.length, 'Esta prévia contém dois recebimentos abertos da mesma venda. Confira manualmente antes de prosseguir.');
+		// Permite vários recebimentos da mesma venda quando
+		// todos os selecionados serão quitados integralmente.
+		const etapasPorVenda = new Map();
+
+		for (const etapa of steps) {
+			const chave = JSON.stringify([
+				etapa.original.cliente_id,
+				etapa.original.pedido_id
+			]);
+
+			if (!etapasPorVenda.has(chave)) {
+				etapasPorVenda.set(chave, []);
+			}
+
+			etapasPorVenda.get(chave).push(etapa);
+		}
+
+		for (const etapas of etapasPorVenda.values()) {
+			assert(
+				etapas.length === 1 ||
+				etapas.every(etapa => etapa.remaining === 0),
+				'Esta prévia contém vários recebimentos da mesma venda ' +
+				'e uma baixa parcial. Confira manualmente antes de prosseguir.'
+			);
+		}
         return {cfg,local:{id:String(local.id),name:local.nome,balance:local.balance},amount,form,note,
             formId,
             eligibleTotal:eligible.reduce((s,r)=>s+r.total,0), steps, date:d.todayISO().split('-').reverse().join('/')};
@@ -251,7 +377,7 @@ if (form === 'Devolução de Mercadorias') {
         const p=op.plan;
         if(op.status==='completed') return page(res,'Pagamento registrado',`<p>R$ ${br(p.amount)} em ${html(p.form)} registrado na pagina Financeiro e também no GestãoClick.</p><p>WhatsApp: ${html(op.whatsapp)}.</p><a href="/financeiro/extrato/${Number(p.local.id)}">Voltar ao extrato</a>`);
         const started=op.status!=='preview';
-        return page(res,started?'Conferir operação em andamento':'Conferir pagamento',`<p>Cliente: <b>${html(p.local.name)}</b> · Loja: ${html(p.cfg.LOJA_ID)}</p><p>Pagamento: <b>R$ ${br(p.amount)} em ${html(p.form)}</b></p><p>Saldo na pagina Financeiro: R$ ${br(p.local.balance)}. Saldo em aberto no GestãoClick: R$ ${br(p.eligibleTotal)}.</p>${p.local.balance!==p.eligibleTotal?'<p class="warn">Os saldos dos dois sistemas são diferentes. Confira os pedidos abaixo antes de confirmar. Os registros antigos não serão ajustados automaticamente.</p>':''}<div class="scroll"><table><tr><th>Venda</th><th>Recebimento</th><th>Total</th><th>Baixar</th><th>Saldo Crédito Loja</th></tr>${p.steps.map(s=>`<tr><td>${html(s.code)}</td><td>${html(s.id)}</td><td>${br(s.total)}</td><td>${br(s.paid)}</td><td>${br(s.remaining)}</td></tr>`).join('')}</table></div>${op.erro?`<p class="warn">${html(op.erro)}. Pode haver baixas já concluídas. Não registre outro pagamento para substituir esta operação.</p>`:''}<form method="post" action="/financeiro/credito-gc/${op.id}/confirmar">${d.csrfEntregaCampo()}<label><input type="checkbox" name="conferido" value="1" required> Conferi cliente, loja, pedidos e valor.</label><br><button>${started?'Verificar e continuar esta operação':'Confirmar pagamento nos dois sistemas'}</button></form><a href="/financeiro/extrato/${Number(p.local.id)}">Voltar ao extrato</a><p> ${started?'Uma solicitação com resultado incerto será consultada, sem repetir a baixa.': ''}</p>`);
+        return page(res,started?'Conferir operação em andamento':'Conferir pagamento',`<p>Cliente: <b>${html(p.local.name)}</b> · Loja: ${html(p.cfg.LOJA_ID)}</p><p>Pagamento: <b>R$ ${br(p.amount)} em ${html(p.form)}</b></p><p>Saldo na pagina Financeiro: R$ ${br(p.local.balance)}. Saldo em aberto no GestãoClick: R$ ${br(p.eligibleTotal)}.</p>${p.local.balance!==p.eligibleTotal?'<p class="warn">Os saldos dos dois sistemas são diferentes. Confira os pedidos abaixo antes de confirmar. Os registros antigos não serão ajustados automaticamente.</p>':''}<div class="scroll"><table><tr><th>Cliente no GestãoClick</th><th>Venda</th><th>Recebimento</th><th>Total</th><th>Baixar</th><th>Saldo Crédito Loja</th></tr>${p.steps.map(s=>`<tr><td>${html(s.clientName || s.original.cliente_id)}<br><small>ID: ${html(s.original.cliente_id)}</small></td><td>${html(s.code)}</td><td>${html(s.id)}</td><td>${br(s.total)}</td><td>${br(s.paid)}</td><td>${br(s.remaining)}</td></tr>`).join('')}</table></div>${op.erro?`<p class="warn">${html(op.erro)}. Pode haver baixas já concluídas. Não registre outro pagamento para substituir esta operação.</p>`:''}<form method="post" action="/financeiro/credito-gc/${op.id}/confirmar">${d.csrfEntregaCampo()}<label><input type="checkbox" name="conferido" value="1" required> Conferi cliente, loja, pedidos e valor.</label><br><button>${started?'Verificar e continuar esta operação':'Confirmar pagamento nos dois sistemas'}</button></form><a href="/financeiro/extrato/${Number(p.local.id)}">Voltar ao extrato</a><p> ${started?'Uma solicitação com resultado incerto será consultada, sem repetir a baixa.': ''}</p>`);
     }
     function makeBody(p,s,record) {
         const body=clone(record), m=body.MovimentacoesFinanceira;
@@ -282,7 +408,10 @@ if (!s.remaining) Object.assign(m, {
         let records;
         if (!s.remaining) records=[await read(s.id)];
         else {
-            const rows=(await list(p.cfg)).filter(r=>saleNumber(r.descricao)===s.code);
+            const rows = (await list(p.cfg)).filter(r =>
+				String(r.cliente_id) === String(s.original.cliente_id) &&
+				saleNumber(r.descricao) === s.code
+			);
             const oldOthers=s.before.filter(r=>r[0]!==s.id);
             for(const old of oldOthers) {
                 const now=rows.find(r=>String(r.id)===old[0]);
@@ -516,40 +645,33 @@ async function exigirVinculo(req, res, next) {
 }
 
 async function vincularCliente(req, res) {
+    let conn;
+    let lock;
+    let locked = false;
+
     try {
         await schema();
 
         const clienteId = String(req.params.id || '');
 
-        assert(
-            /^\d+$/.test(clienteId),
-            'Cliente inválido.'
-        );
+        assert(/^\d+$/.test(clienteId), 'Cliente inválido.');
 
         const cliente = await localInfo(clienteId);
         const loja = lojaDoVinculo();
 
         const [existentes] = await db.execute(`
-            SELECT cliente_gc
+            SELECT cliente_gc, nome_gc, venda_referencia
             FROM conta_gc_clientes
             WHERE loja_id = ?
               AND cliente_local = ?
+            ORDER BY nome_gc, cliente_gc
         `, [loja, clienteId]);
 
-        if (existentes.length) {
-            return res.redirect(
-                303,
-                '/financeiro/pagamento/' + clienteId
-            );
-        }
-
         const acao = req.method === 'POST'
-            ? String(req.body.acao || '')
+            ? String(req.body?.acao || '')
             : '';
 
-        const codigo = String(
-            req.body?.pedido || ''
-        ).trim();
+        const codigo = String(req.body?.pedido || '').trim();
 
         let venda = null;
 
@@ -559,18 +681,14 @@ async function vincularCliente(req, res) {
                 'Ação inválida.'
             );
 
-            // Consulta novamente ao salvar: não confia no ID
-            // de cliente enviado pelo navegador.
-            venda = await consultarVendaParaVinculo(
-                codigo,
-                loja
-            );
+            // Consulta novamente ao salvar.
+            venda = await consultarVendaParaVinculo(codigo, loja);
         }
 
         if (acao === 'salvar') {
             assert(
                 req.body.conferido === '1',
-                'Confirme que os dois cadastros são da mesma pessoa ou empresa.'
+                'Confirme que este cadastro participa da mesma conta local.'
             );
 
             assert(
@@ -581,7 +699,25 @@ async function vincularCliente(req, res) {
                 'Os dados da venda mudaram. Consulte novamente.'
             );
 
-            const [operacoes] = await db.execute(`
+            // Usa a mesma trava da confirmação de pagamentos.
+            conn = await db.getConnection();
+
+            lock = 'conta_gc_' +
+                signature(`${loja}:${clienteId}`).slice(0, 40);
+
+            const [travas] = await conn.execute(
+                'SELECT GET_LOCK(?,0) acquired',
+                [lock]
+            );
+
+            assert(
+                Number(travas[0].acquired) === 1,
+                'Este cliente está sendo processado. Tente novamente depois.'
+            );
+
+            locked = true;
+
+            const [operacoes] = await conn.execute(`
                 SELECT id
                 FROM conta_gc_operacoes
                 WHERE cliente_local = ?
@@ -591,11 +727,11 @@ async function vincularCliente(req, res) {
 
             assert(
                 operacoes.length === 0,
-                'Existe uma operação de pagamento pendente para este cliente. Confira-a antes de criar o vínculo.'
+                'Existe um pagamento em andamento. Conclua ou confira essa operação antes de adicionar vínculos.'
             );
 
             try {
-                await db.execute(`
+                await conn.execute(`
                     INSERT INTO conta_gc_clientes (
                         loja_id,
                         cliente_local,
@@ -616,46 +752,102 @@ async function vincularCliente(req, res) {
                     throw erro;
                 }
 
-                // Trata também dois cliques simultâneos.
-                const [atual] = await db.execute(`
-                    SELECT cliente_gc
+                // Diferencia vínculo já existente de cadastro
+                // pertencente a outro cliente local.
+                const [atual] = await conn.execute(`
+                    SELECT cliente_local
                     FROM conta_gc_clientes
                     WHERE loja_id = ?
-                      AND cliente_local = ?
-                `, [loja, clienteId]);
+                      AND cliente_gc = ?
+                `, [loja, String(venda.cliente_id)]);
 
                 assert(
                     atual.length === 1 &&
-                    String(atual[0].cliente_gc) ===
-                        String(venda.cliente_id),
-                    'Este cadastro já possui outro vínculo ou o cliente do GestãoClick já está vinculado a outro cadastro local.'
+                    String(atual[0].cliente_local) === clienteId,
+                    'Este cadastro do GestãoClick já está vinculado a outro cliente local.'
                 );
             }
 
             return res.redirect(
                 303,
-                '/financeiro/pagamento/' + clienteId
+                '/financeiro/vinculo-gc/' + clienteId
             );
         }
 
-        return page(
-            res,
-            'Vincular cliente ao GestãoClick',
-            `
-                <p>
-                    Cliente no bot:
-                    <strong>${html(cliente.nome)}</strong>
-                </p>
+        const linhas = existentes.map(vinculo => `
+            <tr>
+                <td>${html(vinculo.nome_gc)}</td>
+                <td>${html(vinculo.cliente_gc)}</td>
+                <td>${html(vinculo.venda_referencia)}</td>
+            </tr>
+        `).join('');
+
+        return page(res, 'Cadastros vinculados ao GestãoClick', `
+            <p>
+                Cliente no painel:
+                <strong>${html(cliente.nome)}</strong>
+            </p>
+
+            <p>Telefone: ${html(cliente.telefone)}</p>
+            <p>Loja Coutech: ${html(loja)}</p>
+
+            <h2>Cadastros que participam desta conta</h2>
+
+            ${existentes.length ? `
+                <div class="scroll">
+                    <table>
+                        <tr>
+                            <th>Cliente no GestãoClick</th>
+                            <th>ID</th>
+                            <th>Venda de referência</th>
+                        </tr>
+                        ${linhas}
+                    </table>
+                </div>
+            ` : '<p>Nenhum cadastro vinculado.</p>'}
+
+            <h2>Adicionar cadastro</h2>
+
+            <p>
+                Informe uma venda do cadastro que deseja incluir.
+                Os vínculos existentes serão mantidos.
+            </p>
+
+            <form
+                method="post"
+                action="/financeiro/vinculo-gc/${clienteId}"
+            >
+                ${d.csrfEntregaCampo()}
+
+                <input type="hidden" name="acao" value="consultar">
+
+                <label>Número da venda</label>
+
+                <input
+                    type="text"
+                    name="pedido"
+                    inputmode="numeric"
+                    pattern="[0-9]+"
+                    value="${html(codigo)}"
+                    required
+                >
+
+                <button type="submit">Consultar venda</button>
+            </form>
+
+            ${venda ? `
+                <hr>
+                <h2>Confira o cadastro encontrado</h2>
+
+                <p>Venda: <strong>${html(venda.codigo)}</strong></p>
 
                 <p>
-                    Telefone:
-                    ${html(cliente.telefone)}
+                    Cliente no GestãoClick:
+                    <strong>${html(venda.nome_cliente)}</strong>
                 </p>
 
-                <p>
-                    Informe uma venda desse cliente
-                    na loja ${html(loja)}.
-                </p>
+                <p>ID do cliente: ${html(venda.cliente_id)}</p>
+                <p>Loja: ${html(venda.nome_loja || loja)}</p>
 
                 <form
                     method="post"
@@ -663,113 +855,76 @@ async function vincularCliente(req, res) {
                 >
                     ${d.csrfEntregaCampo()}
 
+                    <input type="hidden" name="acao" value="salvar">
+
                     <input
                         type="hidden"
-                        name="acao"
-                        value="consultar"
+                        name="pedido"
+                        value="${html(codigo)}"
                     >
-
-                    <label>Número da venda</label>
 
                     <input
-                        type="text"
-                        name="pedido"
-                        inputmode="numeric"
-                        pattern="[0-9]+"
-                        value="${html(codigo)}"
-                        required
+                        type="hidden"
+                        name="cliente_gc"
+                        value="${html(venda.cliente_id)}"
                     >
 
-                    <button type="submit">
-                        Consultar venda
-                    </button>
+                    <input
+                        type="hidden"
+                        name="venda_id"
+                        value="${html(venda.id)}"
+                    >
+
+                    <label>
+                        <input
+                            type="checkbox"
+                            name="conferido"
+                            value="1"
+                            required
+                        >
+                        Conferi: este cadastro deve participar
+                        da mesma conta local de
+                        ${html(cliente.nome)}.
+                    </label>
+
+                    <br>
+                    <button type="submit">Adicionar vínculo</button>
                 </form>
+            ` : ''}
 
-                ${venda ? `
-                    <hr>
+            <p>
+                Adicionar vínculos não altera saldos nem registra
+                compras ou pagamentos anteriores.
+            </p>
 
-                    <h2>Confira o cliente encontrado</h2>
-
-                    <p>
-                        Venda:
-                        <strong>${html(venda.codigo)}</strong>
-                    </p>
-
-                    <p>
-                        Cliente no GestãoClick:
-                        <strong>
-                            ${html(venda.nome_cliente)}
-                        </strong>
-                    </p>
-
-                    <p>
-                        Loja:
-                        ${html(venda.nome_loja || loja)}
-                    </p>
-
-                    <form
-                        method="post"
-                        action="/financeiro/vinculo-gc/${clienteId}"
-                    >
-                        ${d.csrfEntregaCampo()}
-
-                        <input
-                            type="hidden"
-                            name="acao"
-                            value="salvar"
-                        >
-
-                        <input
-                            type="hidden"
-                            name="pedido"
-                            value="${html(codigo)}"
-                        >
-
-                        <input
-                            type="hidden"
-                            name="cliente_gc"
-                            value="${html(venda.cliente_id)}"
-                        >
-
-                        <input
-                            type="hidden"
-                            name="venda_id"
-                            value="${html(venda.id)}"
-                        >
-
-                        <label>
-                            <input
-                                type="checkbox"
-                                name="conferido"
-                                value="1"
-                                required
-                            >
-                            Conferi: os dois cadastros são
-                            da mesma pessoa ou empresa.
-                        </label>
-
-                        <br>
-
-                        <button type="submit">
-                            Confirmar vínculo
-                        </button>
-                    </form>
-                ` : ''}
-
-                <p>
-                    Esta etapa apenas vincula os cadastros.
-                    Nenhum pagamento será registrado.
-                </p>
-
-                <a href="/financeiro/extrato/${clienteId}">
-                    Voltar ao extrato
+            ${existentes.length ? `
+                <a href="/financeiro/pagamento/${clienteId}">
+                    Registrar pagamento
                 </a>
-            `
-        );
+            ` : ''}
+
+            <a href="/financeiro/extrato/${clienteId}">
+                Voltar ao extrato
+            </a>
+        `);
     } catch (erro) {
         return failure(res, erro);
+    } finally {
+        if (conn) {
+            try {
+                if (locked) {
+                    await conn.execute(
+                        'SELECT RELEASE_LOCK(?)',
+                        [lock]
+                    );
+                }
+            } finally {
+                conn.release();
+            }
+        }
     }
 }
+
     const failure=(res,e)=>page(res,'Pagamento não concluído',`<p>${html(e.message)}</p><a href="/financeiro">Voltar ao financeiro</a>`,409);
     return {
 		exigirVinculo,

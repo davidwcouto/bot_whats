@@ -4022,6 +4022,12 @@ app.get(
 <body>
     <div class="card">
         <h1>Registrar pagamento</h1>
+		
+		<p>
+			<a href="/financeiro/vinculo-gc/${Number(req.params.id)}">
+				Gerenciar cadastros do GestãoClick
+			</a>
+		</p>
 
         <p>
             <strong>Cliente:</strong>
