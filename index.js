@@ -5512,6 +5512,37 @@ async function gcEntrega(id) {
     return registros[0];
 }
 
+function gcTotalSemVale(venda) {
+    const totalVenda = gcCentavos(venda.valor_total);
+
+    const valeCompras = (venda.pagamentos || []).reduce(
+        (soma, item) => {
+            const pagamento = item.pagamento;
+
+            const nome = gcNome(pagamento?.nome_forma_pagamento)
+                .replace(/[-–—]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            return nome === 'vale compras'
+                ? soma + gcCentavos(pagamento.valor)
+                : soma;
+        },
+        0
+    );
+
+    if (
+        !Number.isSafeInteger(valeCompras) ||
+        valeCompras > totalVenda
+    ) {
+        throw new Error(
+            'Vale-compras inválido na venda do GestãoClick.'
+        );
+    }
+
+    return totalVenda - valeCompras;
+}
+
 async function gcConferir(id) {
     const entrega = await gcEntrega(id);
     const pagamento = gcPagamento(entrega);
@@ -5550,7 +5581,7 @@ async function gcConferir(id) {
         !venda.id ||
         !venda.cliente_id ||
         gcNome(venda.nome_cliente) !== gcNome(entrega.cliente) ||
-        gcCentavos(venda.valor_total) !== pagamento.total
+        gcTotalSemVale(venda) !== pagamento.total
     ) {
         throw new Error(
             'Cliente ou valor do painel não corresponde à venda. ' +
@@ -6033,7 +6064,8 @@ async function gcVerificarPagamentoMisto(dados) {
 
     if (
         String(consultaVenda.data?.id) !== String(venda.id) ||
-        gcCentavos(consultaVenda.data?.valor_total) !== p.total
+        gcCentavos(consultaVenda.data?.valor_total) !==
+			gcCentavos(venda.valor_total)
     ) {
         throw new Error(
             'Não foi possível confirmar a preservação do valor original da venda.'
@@ -6054,6 +6086,8 @@ function gcAssinatura(dados) {
             pedido: String(dados.entrega.pedido),
             cliente: dados.entrega.cliente,
             venda: String(dados.venda.id),
+			totalVenda: gcCentavos(dados.venda.valor_total),
+			totalSemVale: gcTotalSemVale(dados.venda),
             recebimento: dados.recebimento,
             pagamento: dados.pagamento,
             forma: dados.formaId,
@@ -6381,7 +6415,8 @@ app.post(
 					if (
 						!vendaDepois ||
 						String(vendaDepois.id) !== String(dados.venda.id) ||
-						gcCentavos(vendaDepois.valor_total) !== dados.pagamento.total
+						gcCentavos(vendaDepois.valor_total) !==
+							gcCentavos(dados.venda.valor_total)
 					) {
 						throw new Error(
 							'O recebimento foi enviado, mas não foi possível confirmar ' +
