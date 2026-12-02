@@ -5534,6 +5534,17 @@ async function gcConferir(id) {
     }
 
     const venda = vendas[0];
+	
+	console.log('Diagnóstico da venda com vale:', JSON.stringify({
+    pedido: codigo,
+    vendaId: venda.id,
+    clienteId: venda.cliente_id,
+    clienteGestaoClick: venda.nome_cliente,
+    clientePainel: entrega.cliente,
+    totalVenda: venda.valor_total,
+    totalPainelCentavos: pagamento.total,
+    pagamentosVenda: venda.pagamentos
+}, null, 2));
 
     if (
         !venda.id ||
