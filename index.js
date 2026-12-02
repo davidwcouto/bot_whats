@@ -4487,38 +4487,37 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
 
     <title>Extrato</title>
 	
-	.cabecalho-extrato {
-		display: flex;
-		justify-content: space-between;
-		align-items: flex-start;
-		gap: 20px;
-		margin-bottom: 16px;
-	}
-
-	.cabecalho-extrato h1 {
-		margin: 0;
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-
-	.cabecalho-extrato .botao-cadastros {
-		margin-right: 0;
-		flex-shrink: 0;
-		text-align: center;
-	}
-
-	@media (max-width: 800px) {
+	<style>
 		.cabecalho-extrato {
-			flex-direction: column;
+			display: flex;
+			justify-content: space-between;
+			align-items: flex-start;
+			gap: 20px;
+			margin-bottom: 16px;
+		}
+
+		.cabecalho-extrato h1 {
+			margin: 0;
+			min-width: 0;
+			overflow-wrap: anywhere;
 		}
 
 		.cabecalho-extrato .botao-cadastros {
-			align-self: flex-end;
-			max-width: 100%;
+			margin-right: 0;
+			flex-shrink: 0;
+			text-align: center;
 		}
-	}
 
-    <style>
+		@media (max-width: 800px) {
+			.cabecalho-extrato {
+				flex-direction: column;
+			}
+
+			.cabecalho-extrato .botao-cadastros {
+				align-self: flex-end;
+				max-width: 100%;
+			}
+		}
         * {
             box-sizing: border-box;
         }
