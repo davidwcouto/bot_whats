@@ -4022,12 +4022,6 @@ app.get(
 <body>
     <div class="card">
         <h1>Registrar pagamento</h1>
-		
-		<p>
-			<a href="/financeiro/vinculo-gc/${Number(req.params.id)}">
-				Gerenciar cadastros do GestãoClick
-			</a>
-		</p>
 
         <p>
             <strong>Cliente:</strong>
@@ -4492,6 +4486,37 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
     >
 
     <title>Extrato</title>
+	
+	.cabecalho-extrato {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 20px;
+		margin-bottom: 16px;
+	}
+
+	.cabecalho-extrato h1 {
+		margin: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.cabecalho-extrato .botao-cadastros {
+		margin-right: 0;
+		flex-shrink: 0;
+		text-align: center;
+	}
+
+	@media (max-width: 800px) {
+		.cabecalho-extrato {
+			flex-direction: column;
+		}
+
+		.cabecalho-extrato .botao-cadastros {
+			align-self: flex-end;
+			max-width: 100%;
+		}
+	}
 
     <style>
         * {
@@ -4605,9 +4630,18 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
         }
 
         <div class="card">
-            <h1>
-                Extrato — ${escaparHtml(cliente.nome)}
-            </h1>
+            <div class="cabecalho-extrato">
+				<h1>
+					Extrato — ${escaparHtml(cliente.nome)}
+				</h1>
+
+				<a
+					class="botao cinza botao-cadastros"
+					href="/financeiro/vinculo-gc/${Number(cliente.id)}"
+				>
+					Gerenciar cadastros do GestãoClick
+				</a>
+			</div>
 
             <p>
                 Telefone:
