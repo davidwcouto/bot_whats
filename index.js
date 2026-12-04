@@ -1034,6 +1034,51 @@ app.get(
  * Consulta os autores das mensagens de uma conversa.
  * Coutech Cell - Sapucaia
  */
+ 
+ app.get(
+    '/api/atendimento/aberturas',
+    autenticarControleAtendimento,
+    async (req, res) => {
+        try {
+            const chatId = String(req.query.chatId || '').trim();
+
+            if (!/^(?:\d+@c\.us|\d+@lid)$/.test(chatId)) {
+                return res.status(400).json({
+                    sucesso: false,
+                    erro: 'ID da conversa inválido'
+                });
+            }
+
+            const [aberturas] = await db.execute(`
+                SELECT
+                    mensagem_id AS mensagemId,
+                    aberto_por AS atendente,
+                    DATE_FORMAT(
+                        CONVERT_TZ(aberto_em, '+00:00', '-03:00'),
+                        '%H:%i:%s'
+                    ) AS horario
+                FROM aberturas_conversas_whatsapp
+                WHERE chat_id = ?
+                  AND mensagem_id IS NOT NULL
+                ORDER BY id ASC
+            `, [chatId]);
+
+            return res.json({
+                sucesso: true,
+                aberturas
+            });
+
+        } catch (erro) {
+            console.error('Erro ao consultar aberturas:', erro);
+
+            return res.status(500).json({
+                sucesso: false,
+                erro: 'Erro ao consultar aberturas'
+            });
+        }
+    }
+);
+ 
 app.get(
     '/api/atendimento/mensagens',
     autenticarControleAtendimento,
