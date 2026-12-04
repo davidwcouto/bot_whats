@@ -4456,9 +4456,27 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
 
             let linhas = '';
 
+			// As movimentações estão da mais recente para a mais antiga.
+			// Começamos pelo saldo total e desfazemos cada movimento.
+			let saldoCentavos = movimentacoes.reduce(
+				(saldo, movimentacao) =>
+					saldo + Math.round(Number(movimentacao.valor || 0) * 100),
+				0
+			);
+
             for (const movimentacao of movimentacoes) {
                 const valor =
                     Number(movimentacao.valor || 0);
+					const saldoApos = saldoCentavos / 100;
+
+					const classeSaldo =
+						saldoCentavos > 0
+							? 'compra'
+							: saldoCentavos < 0
+								? 'pagamento'
+								: '';
+
+					saldoCentavos -= Math.round(valor * 100);
 
                 const classeValor =
                     valor >= 0
@@ -4497,6 +4515,11 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
                                 Math.abs(valor)
                             )}
                         </td>
+						
+						<td class="${classeSaldo}">
+							R$ ${formatarValorConta(saldoApos)}
+							${saldoApos < 0 ? ' — Crédito' : ''}
+						</td>
 
                         <td>
                             ${escaparHtml(
@@ -4728,8 +4751,9 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
                         <th>Data</th>
                         <th>Tipo</th>
                         <th>Pedido</th>
-                        <th>Valor</th>
-                        <th>Forma</th>
+						<th>Valor</th>
+						<th>Saldo após</th>
+						<th>Forma</th>
                         <th>Observação</th>
                         <th>Operador</th>
                     </tr>
@@ -4740,7 +4764,7 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
                         linhas ||
                         `
                             <tr>
-                                <td colspan="7">
+                                <td colspan="8">
                                     Nenhuma movimentação registrada.
                                 </td>
                             </tr>
