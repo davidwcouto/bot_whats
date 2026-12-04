@@ -4469,13 +4469,6 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
                     Number(movimentacao.valor || 0);
 					const saldoApos = saldoCentavos / 100;
 
-					const classeSaldo =
-						saldoCentavos > 0
-							? 'compra'
-							: saldoCentavos < 0
-								? 'pagamento'
-								: '';
-
 					saldoCentavos -= Math.round(valor * 100);
 
                 const classeValor =
@@ -4516,7 +4509,7 @@ app.get('/financeiro/extrato/:id', async (req, res) => {
                             )}
                         </td>
 						
-						<td class="${classeSaldo}">
+						<td>
 							R$ ${formatarValorConta(saldoApos)}
 							${saldoApos < 0 ? ' — Crédito' : ''}
 						</td>
